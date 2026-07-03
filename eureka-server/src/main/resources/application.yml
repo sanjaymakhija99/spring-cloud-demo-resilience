@@ -1,0 +1,23 @@
+server:
+  port: 8761
+
+spring:
+  application:
+    name: eureka-server
+
+eureka:
+  instance:
+    hostname: localhost
+  client:
+    register-with-eureka: false   # Don't register itself
+    fetch-registry: false         # Don't fetch registry from itself
+    service-url:
+      defaultZone: http://${eureka.instance.hostname}:${server.port}/eureka/
+  server:
+    wait-time-in-ms-when-sync-empty: 0  # Speed up startup in dev
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"

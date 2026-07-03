@@ -1,0 +1,83 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: order-service
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true   # Wires Feign through Resilience4j circuit breaker
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.application.name}:${server.port}
+
+# ─────────────────────────────────────────────────────────
+# Resilience4j configuration
+# ─────────────────────────────────────────────────────────
+resilience4j:
+
+  # ── Circuit Breaker ──────────────────────────────────
+  circuitbreaker:
+    instances:
+      productService:                       # name used in @CircuitBreaker(name = "productService")
+        registerHealthIndicator: true
+        slidingWindowType: COUNT_BASED      # evaluate last N calls
+        slidingWindowSize: 10               # evaluate last 10 calls
+        minimumNumberOfCalls: 5             # need at least 5 calls before tripping
+        failureRateThreshold: 50            # trip OPEN when ≥50 % of calls fail
+        slowCallRateThreshold: 80           # also trip when ≥80 % are slow
+        slowCallDurationThreshold: 2000     # "slow" = >2 s
+        waitDurationInOpenState: 10s        # stay OPEN for 10 s, then HALF-OPEN
+        permittedNumberOfCallsInHalfOpenState: 3   # probe with 3 calls in HALF-OPEN
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        recordExceptions:
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+          - feign.FeignException
+
+  # ── Retry ─────────────────────────────────────────────
+  retry:
+    instances:
+      productService:                       # name used in @Retry(name = "productService")
+        maxAttempts: 3                      # 1 original + 2 retries
+        waitDuration: 500ms                 # wait 500 ms between attempts
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2     # 500 ms → 1 s → 2 s
+        retryExceptions:
+          - java.io.IOException
+          - feign.RetryableException
+        ignoreExceptions:
+          - java.lang.IllegalArgumentException   # don't retry bad-request errors
+
+  # ── Time Limiter (caps individual call duration) ──────
+  timelimiter:
+    instances:
+      productService:
+        timeoutDuration: 3s                 # cancel call after 3 s
+        cancelRunningFuture: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true      # expose CB state in /actuator/health
+    retryevents:
+      enabled: true
+
+logging:
+  level:
+    com.demo: DEBUG
+    feign: DEBUG
+    io.github.resilience4j: DEBUG

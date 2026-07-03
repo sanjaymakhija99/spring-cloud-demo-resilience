@@ -1,0 +1,148 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      # Automatically create routes for every service registered in Eureka.
+      # A service named "product-service" becomes accessible at /product-service/**
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true   # /product-service/** instead of /PRODUCT-SERVICE/**
+
+      # Explicit, fine-grained routes (override auto-discovery for clean URLs)
+      routes:
+
+        # ---------- product-service (root: /products) ----------
+        - id: product-service-root
+          uri: lb://product-service
+          predicates:
+            - Path=/products
+          filters:
+            # Exact match: /products  →  /api/products  (no trailing slash)
+            - RewritePath=/products, /api/products
+            - name: CircuitBreaker
+              args:
+                name: productServiceCB
+                fallbackUri: forward:/fallback/products
+
+        # ---------- product-service (sub-paths: /products/**) ----------
+        - id: product-service
+          uri: lb://product-service
+          predicates:
+            - Path=/products/**
+          filters:
+            # Sub-paths: /products/1  →  /api/products/1
+            - RewritePath=/products/(?<segment>.*), /api/products/$\{segment}
+            - name: CircuitBreaker
+              args:
+                name: productServiceCB
+                fallbackUri: forward:/fallback/products
+            - name: Retry
+              args:
+                retries: 3
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE
+                methods: GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+                  factor: 2
+                  basedOnPreviousValue: false
+
+        # ---------- order-service (root: /orders) ----------
+        - id: order-service-root
+          uri: lb://order-service
+          predicates:
+            - Path=/orders
+          filters:
+            - RewritePath=/orders, /api/orders
+            - name: CircuitBreaker
+              args:
+                name: orderServiceCB
+                fallbackUri: forward:/fallback/orders
+
+        # ---------- order-service (sub-paths: /orders/**) ----------
+        - id: order-service
+          uri: lb://order-service
+          predicates:
+            - Path=/orders/**
+          filters:
+            - RewritePath=/orders/(?<segment>.*), /api/orders/$\{segment}
+            - name: CircuitBreaker
+              args:
+                name: orderServiceCB
+                fallbackUri: forward:/fallback/orders
+            - name: Retry
+              args:
+                retries: 2
+                statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE
+                methods: GET
+                backoff:
+                  firstBackoff: 200ms
+                  maxBackoff: 1000ms
+                  factor: 2
+                  basedOnPreviousValue: false
+
+      # Global CORS config
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: "*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowedHeaders: "*"
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+# ─────────────────────────────────────────────────────────
+# Resilience4j — gateway circuit breaker instances
+# ─────────────────────────────────────────────────────────
+resilience4j:
+  circuitbreaker:
+    instances:
+      productServiceCB:
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 4
+        failureRateThreshold: 50
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 2
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+      orderServiceCB:
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 4
+        failureRateThreshold: 50
+        waitDurationInOpenState: 15s
+        permittedNumberOfCallsInHalfOpenState: 2
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+  timelimiter:
+    instances:
+      productServiceCB:
+        timeoutDuration: 3s
+      orderServiceCB:
+        timeoutDuration: 5s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    org.springframework.cloud.gateway: DEBUG
+    reactor.netty: INFO
